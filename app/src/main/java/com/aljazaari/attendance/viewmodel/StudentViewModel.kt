@@ -1,3 +1,4 @@
+
 package com.aljazaari.attendance.viewmodel
 
 import android.app.Application
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -71,33 +74,57 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     private val faceDetectorHelper = FaceDetectorHelper()
     private val faceEmbeddingExtractor = FaceEmbeddingExtractor(application)
 
-    private val dateKeyFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+    private val dateKeyFormatter =
+        SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
 
-    private val _overlayFaces = MutableStateFlow<List<RecognizedFaceOverlay>>(emptyList())
-    val overlayFaces: StateFlow<List<RecognizedFaceOverlay>> = _overlayFaces.asStateFlow()
+    // Cache الطلاب: لا نعيد قراءة قاعدة البيانات مع كل إطار.
+    private val studentsCacheMutex = Mutex()
 
-    private val _lastBanner = MutableStateFlow<RecognitionBanner?>(null)
-    val lastBanner: StateFlow<RecognitionBanner?> = _lastBanner.asStateFlow()
+    @Volatile
+    private var cachedStudents: List<StudentEntity>? = null
+
+    // Cache للحضور المسجل اليوم.
+    private val attendanceCacheMutex = Mutex()
+    private var attendanceCacheDateKey: String? = null
+    private val markedStudentIdsToday = mutableSetOf<Long>()
+
+    private val _overlayFaces =
+        MutableStateFlow<List<RecognizedFaceOverlay>>(emptyList())
+
+    val overlayFaces: StateFlow<List<RecognizedFaceOverlay>> =
+        _overlayFaces.asStateFlow()
+
+    private val _lastBanner =
+        MutableStateFlow<RecognitionBanner?>(null)
+
+    val lastBanner: StateFlow<RecognitionBanner?> =
+        _lastBanner.asStateFlow()
 
     private val _isAnalyzing = MutableStateFlow(false)
-    val isAnalyzing: StateFlow<Boolean> = _isAnalyzing.asStateFlow()
+
+    val isAnalyzing: StateFlow<Boolean> =
+        _isAnalyzing.asStateFlow()
 
     private val todayKey: String
-        get() = dateKeyFormatter.format(Date())
+        get() = synchronized(dateKeyFormatter) {
+            dateKeyFormatter.format(Date())
+        }
 
     val uiState: StateFlow<MainUiState> = combine(
         studentDao.observeAllStudents(),
         attendanceDao.observeAllAttendance()
     ) { students, records ->
-        val currentDay = todayKey
-        val todayCount = records.count { it.dateKey == currentDay }
+
         MainUiState(
             students = students,
             attendanceRecords = records,
-            todayPresentCount = todayCount,
+            todayPresentCount = records.count {
+                it.dateKey == todayKey
+            },
             isModelReady = faceEmbeddingExtractor.isReady,
             modelError = faceEmbeddingExtractor.loadError
         )
+
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -113,60 +140,142 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     val modelLoadError: String?
         get() = faceEmbeddingExtractor.loadError
 
-    fun convertImageProxyToBitmap(imageProxy: ImageProxy, isFrontCamera: Boolean): Bitmap {
-        return faceDetectorHelper.imageProxyToUprightBitmap(imageProxy, isFrontCamera)
+    fun convertImageProxyToBitmap(
+        imageProxy: ImageProxy,
+        isFrontCamera: Boolean
+    ): Bitmap {
+        return faceDetectorHelper.imageProxyToUprightBitmap(
+            imageProxy,
+            isFrontCamera
+        )
     }
 
-    suspend fun extractStudentEmbedding(bitmap: Bitmap): CaptureFaceResult =
-        withContext(Dispatchers.Default) {
-            try {
-                if (!faceEmbeddingExtractor.isReady) {
+    // تحميل الطلاب مرة واحدة، ثم استخدام النسخة الموجودة في الذاكرة.
+    private suspend fun getCachedStudents(): List<StudentEntity> {
+        return studentsCacheMutex.withLock {
+
+            cachedStudents ?: withContext(Dispatchers.IO) {
+                studentDao.getAllStudents()
+            }.also {
+                cachedStudents = it
+            }
+        }
+    }
+
+    private fun invalidateStudentsCache() {
+        cachedStudents = null
+    }
+
+    // تحميل سجلات حضور اليوم مرة واحدة فقط عند الحاجة.
+    private suspend fun hasStudentMarkedToday(
+        studentId: Long,
+        dateKey: String
+    ): Boolean {
+
+        return attendanceCacheMutex.withLock {
+
+            if (attendanceCacheDateKey != dateKey) {
+
+                val records = withContext(Dispatchers.IO) {
+                    attendanceDao.getAllAttendance()
+                }
+
+                markedStudentIdsToday.clear()
+
+                records.forEach { record ->
+                    if (record.dateKey == dateKey) {
+                        markedStudentIdsToday.add(record.studentId)
+                    }
+                }
+
+                attendanceCacheDateKey = dateKey
+            }
+
+            studentId in markedStudentIdsToday
+        }
+    }
+
+    private suspend fun updateMarkedStudentCache(
+        studentId: Long,
+        dateKey: String
+    ) {
+        attendanceCacheMutex.withLock {
+            if (attendanceCacheDateKey == dateKey) {
+                markedStudentIdsToday.add(studentId)
+            }
+        }
+    }
+
+    suspend fun extractStudentEmbedding(
+        bitmap: Bitmap
+    ): CaptureFaceResult = withContext(Dispatchers.Default) {
+
+        try {
+            if (!faceEmbeddingExtractor.isReady) {
+                return@withContext CaptureFaceResult.Error(
+                    faceEmbeddingExtractor.loadError
+                        ?: "ملف النموذج MobileFaceNet.tflite غير متاح في مجلد assets"
+                )
+            }
+
+            val faces = faceDetectorHelper.detectFaces(
+                bitmap,
+                highAccuracy = true
+            )
+
+            when {
+                faces.isEmpty() -> {
                     return@withContext CaptureFaceResult.Error(
-                        faceEmbeddingExtractor.loadError
-                            ?: "ملف النموذج MobileFaceNet.tflite غير متاح في مجلد assets"
+                        "لم يتم اكتشاف أي وجه في الصورة، يرجى المحاولة في إضاءة واضحة"
                     )
                 }
 
-                val faces = faceDetectorHelper.detectFaces(bitmap, highAccuracy = true)
-                when {
-                    faces.isEmpty() -> {
-                        return@withContext CaptureFaceResult.Error(
-                            "لم يتم اكتشاف أي وجه في الصورة، يرجى المحاولة في إضاءة واضحة"
-                        )
-                    }
-                    faces.size > 1 -> {
-                        return@withContext CaptureFaceResult.Error(
-                            "تم اكتشاف أكثر من وجه، يرجى إظهار وجه واحد فقط"
-                        )
-                    }
-                }
-
-                val cropped = faceDetectorHelper.cropFaceBitmap(bitmap, faces.first().boundingBox)
-                    ?: return@withContext CaptureFaceResult.Error(
-                        "الوجه بعيد جداً أو خارج الإطار، يرجى الاقتراب قليلاً"
+                faces.size > 1 -> {
+                    return@withContext CaptureFaceResult.Error(
+                        "تم اكتشاف أكثر من وجه، يرجى إظهار وجه واحد فقط"
                     )
+                }
+            }
 
+            val cropped = faceDetectorHelper.cropFaceBitmap(
+                bitmap,
+                faces.first().boundingBox
+            ) ?: return@withContext CaptureFaceResult.Error(
+                "الوجه بعيد جداً أو خارج الإطار، يرجى الاقتراب قليلاً"
+            )
+
+            try {
                 val result = faceEmbeddingExtractor.extractEmbedding(cropped)
-                if (cropped !== bitmap) {
-                    cropped.recycle()
-                }
 
                 result.fold(
-                    onSuccess = { embedding -> CaptureFaceResult.Success(embedding) },
-                    onFailure = { error ->
+                    onSuccess = {
+                        CaptureFaceResult.Success(it)
+                    },
+                    onFailure = {
                         CaptureFaceResult.Error(
-                            error.localizedMessage ?: "حدث خطأ أثناء استخراج بصمة الوجه"
+                            it.localizedMessage
+                                ?: "حدث خطأ أثناء استخراج بصمة الوجه"
                         )
                     }
                 )
-            } catch (e: Exception) {
-                CaptureFaceResult.Error(e.localizedMessage ?: "حدث خطأ أثناء معالجة الصورة")
             } finally {
-                if (!bitmap.isRecycled) {
-                    bitmap.recycle()
+                if (cropped !== bitmap && !cropped.isRecycled) {
+                    cropped.recycle()
                 }
             }
+
+        } catch (e: Exception) {
+
+            CaptureFaceResult.Error(
+                e.localizedMessage ?: "حدث خطأ أثناء معالجة الصورة"
+            )
+
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
         }
+    }
 
     fun registerStudent(
         name: String,
@@ -175,6 +284,7 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
+
         val cleanName = name.trim()
         val cleanRegNumber = registrationNumber.trim()
 
@@ -182,10 +292,12 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
             onError("يرجى إدخال اسم الطالب")
             return
         }
+
         if (cleanRegNumber.isEmpty()) {
             onError("يرجى إدخال رقم التسجيل")
             return
         }
+
         if (embedding.size != FaceEmbeddingExtractor.EMBEDDING_DIMENSION) {
             onError("بصمة الوجه غير صالحة، يرجى إعادة الالتقاط")
             return
@@ -193,9 +305,11 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             try {
+
                 val existing = withContext(Dispatchers.IO) {
                     studentDao.getStudentByRegistrationNumber(cleanRegNumber)
                 }
+
                 if (existing != null) {
                     onError("رقم التسجيل مستخدم مسبقاً لطالب آخر")
                     return@launch
@@ -206,31 +320,54 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
                     registrationNumber = cleanRegNumber,
                     embedding = embedding
                 )
+
                 withContext(Dispatchers.IO) {
                     studentDao.insertStudent(student)
                 }
+
+                invalidateStudentsCache()
                 onSuccess()
+
             } catch (e: SQLiteConstraintException) {
+
                 onError("رقم التسجيل مستخدم مسبقاً لطالب آخر")
+
             } catch (e: Exception) {
-                onError(e.localizedMessage ?: "تعذر حفظ بيانات الطالب")
+
+                onError(
+                    e.localizedMessage ?: "تعذر حفظ بيانات الطالب"
+                )
             }
         }
     }
 
-    suspend fun analyzeFrameForAttendance(bitmap: Bitmap) = withContext(Dispatchers.Default) {
-        _isAnalyzing.value = true
+    suspend fun analyzeFrameForAttendance(
+        bitmap: Bitmap
+    ) = withContext(Dispatchers.Default) {
+
+        // منع تحليل إطار جديد قبل انتهاء الإطار السابق.
+        if (!_isAnalyzing.compareAndSet(false, true)) {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+            return@withContext
+        }
+
         try {
+
             if (!faceEmbeddingExtractor.isReady) {
                 _overlayFaces.value = emptyList()
                 return@withContext
             }
 
-            val students = withContext(Dispatchers.IO) {
-                studentDao.getAllStudents()
-            }
+            // استخدام Cache بدلاً من استعلام قاعدة البيانات في كل إطار.
+            val students = getCachedStudents()
 
-            val faces = faceDetectorHelper.detectFaces(bitmap, highAccuracy = false)
+            val faces = faceDetectorHelper.detectFaces(
+                bitmap,
+                highAccuracy = false
+            )
+
             if (faces.isEmpty()) {
                 _overlayFaces.value = emptyList()
                 return@withContext
@@ -238,25 +375,41 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
 
             val overlays = mutableListOf<RecognizedFaceOverlay>()
             val currentDateKey = todayKey
+
             var latestBanner: RecognitionBanner? = null
 
             for (face in faces) {
-                val cropped = faceDetectorHelper.cropFaceBitmap(bitmap, face.boundingBox) ?: continue
-                val embeddingResult = faceEmbeddingExtractor.extractEmbedding(cropped)
-                if (cropped !== bitmap) {
-                    cropped.recycle()
-                }
 
-                val faceEmbedding = embeddingResult.getOrNull() ?: continue
+                val cropped = faceDetectorHelper.cropFaceBitmap(
+                    bitmap,
+                    face.boundingBox
+                ) ?: continue
+
+                val faceEmbedding = try {
+
+                    faceEmbeddingExtractor
+                        .extractEmbedding(cropped)
+                        .getOrNull()
+
+                } finally {
+
+                    if (cropped !== bitmap && !cropped.isRecycled) {
+                        cropped.recycle()
+                    }
+                } ?: continue
 
                 var bestStudent: StudentEntity? = null
                 var bestSimilarity = -1f
 
+                // مقارنة البصمة مع الطلاب الموجودين في الذاكرة.
                 for (student in students) {
-                    val similarity = FaceEmbeddingExtractor.cosineSimilarity(
-                        faceEmbedding,
-                        student.embedding
-                    )
+
+                    val similarity =
+                        FaceEmbeddingExtractor.cosineSimilarity(
+                            faceEmbedding,
+                            student.embedding
+                        )
+
                     if (similarity > bestSimilarity) {
                         bestSimilarity = similarity
                         bestStudent = student
@@ -264,14 +417,38 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 val matchedStudent = bestStudent
-                if (matchedStudent != null && bestSimilarity > FaceEmbeddingExtractor.SIMILARITY_THRESHOLD) {
-                    val similarityPercent = (bestSimilarity * 100f).toInt()
-                    val existingRecord = withContext(Dispatchers.IO) {
-                        attendanceDao.getRecordForStudentOnDate(matchedStudent.id, currentDateKey)
-                    }
 
-                    if (existingRecord == null) {
+                if (
+                    matchedStudent != null &&
+                    bestSimilarity > FaceEmbeddingExtractor.SIMILARITY_THRESHOLD
+                ) {
+
+                    val similarityPercent =
+                        (bestSimilarity * 100f).toInt()
+
+                    // فحص Cache بدلاً من استعلام منفصل لكل إطار.
+                    val alreadyMarked = hasStudentMarkedToday(
+                        matchedStudent.id,
+                        currentDateKey
+                    )
+
+                    if (alreadyMarked) {
+
+                        overlays.add(
+                            RecognizedFaceOverlay(
+                                boundingBox = face.boundingBox,
+                                imageWidth = bitmap.width,
+                                imageHeight = bitmap.height,
+                                label = "${matchedStudent.name} • مسجل ($similarityPercent%)",
+                                similarity = bestSimilarity,
+                                status = FaceOverlayStatus.ALREADY_MARKED
+                            )
+                        )
+
+                    } else {
+
                         val now = System.currentTimeMillis()
+
                         val newRecord = AttendanceEntity(
                             studentId = matchedStudent.id,
                             studentName = matchedStudent.name,
@@ -281,10 +458,19 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
                             status = PRESENT_STATUS,
                             similarity = bestSimilarity
                         )
+
                         val insertedId = withContext(Dispatchers.IO) {
                             attendanceDao.insertAttendance(newRecord)
                         }
+
                         val alreadyInserted = insertedId == -1L
+
+                        // تحديث Cache بعد عملية الحفظ.
+                        updateMarkedStudentCache(
+                            matchedStudent.id,
+                            currentDateKey
+                        )
+
                         overlays.add(
                             RecognizedFaceOverlay(
                                 boundingBox = face.boundingBox,
@@ -299,31 +485,28 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
                                 }
                             )
                         )
+
                         latestBanner = RecognitionBanner(
                             studentName = matchedStudent.name,
                             similarityPercent = similarityPercent,
                             alreadyMarked = alreadyInserted,
                             timestampMillis = now
                         )
-                    } else {
-                        overlays.add(
-                            RecognizedFaceOverlay(
-                                boundingBox = face.boundingBox,
-                                imageWidth = bitmap.width,
-                                imageHeight = bitmap.height,
-                                label = "${matchedStudent.name} • مسجل ($similarityPercent%)",
-                                similarity = bestSimilarity,
-                                status = FaceOverlayStatus.ALREADY_MARKED
-                            )
-                        )
                     }
+
                 } else {
-                    val shownPercent = bestSimilarity.coerceAtLeast(0f).times(100f).toInt()
+
+                    val shownPercent =
+                        bestSimilarity.coerceAtLeast(0f)
+                            .times(100f)
+                            .toInt()
+
                     val label = if (students.isEmpty()) {
                         "لا يوجد طلاب مسجلون"
                     } else {
                         "غير معروف ($shownPercent%)"
                     }
+
                     overlays.add(
                         RecognizedFaceOverlay(
                             boundingBox = face.boundingBox,
@@ -338,13 +521,19 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
             }
 
             _overlayFaces.value = overlays
+
             if (latestBanner != null) {
                 _lastBanner.value = latestBanner
             }
+
         } catch (_: Exception) {
+
             _overlayFaces.value = emptyList()
+
         } finally {
+
             _isAnalyzing.value = false
+
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
             }
@@ -353,22 +542,43 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteStudent(student: StudentEntity) {
         viewModelScope.launch(Dispatchers.IO) {
+
             studentDao.deleteStudent(student)
+
+            invalidateStudentsCache()
         }
     }
 
     fun deleteAttendanceRecord(record: AttendanceEntity) {
         viewModelScope.launch(Dispatchers.IO) {
+
             attendanceDao.deleteAttendance(record)
+
+            attendanceCacheMutex.withLock {
+
+                if (record.dateKey == todayKey) {
+                    markedStudentIdsToday.remove(record.studentId)
+                }
+            }
         }
     }
 
-    fun exportAttendanceToCsv(uri: Uri, onComplete: (Result<Unit>) -> Unit) {
+    fun exportAttendanceToCsv(
+        uri: Uri,
+        onComplete: (Result<Unit>) -> Unit
+    ) {
         viewModelScope.launch {
+
             val result = withContext(Dispatchers.IO) {
                 val records = attendanceDao.getAllAttendance()
-                CsvExporter.writeAttendanceCsv(getApplication(), uri, records)
+
+                CsvExporter.writeAttendanceCsv(
+                    getApplication(),
+                    uri,
+                    records
+                )
             }
+
             onComplete(result)
         }
     }
@@ -380,6 +590,7 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+
         faceDetectorHelper.close()
         faceEmbeddingExtractor.close()
     }
