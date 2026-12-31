@@ -1,3 +1,4 @@
+
 package com.aljazaari.attendance.ui.screens
 
 import android.Manifest
@@ -104,8 +105,10 @@ fun CameraScreen(
 
     var hasCameraPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
         )
     }
 
@@ -131,12 +134,15 @@ fun CameraScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val frameBusy = remember { AtomicBoolean(false) }
     val lastFrameTimeMs = remember { AtomicLong(0L) }
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    val cameraExecutor = remember {
+        Executors.newSingleThreadExecutor()
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
         }
     }
 
@@ -148,64 +154,110 @@ fun CameraScreen(
     }
 
     DisposableEffect(hasCameraPermission, lensFacing, lifecycleOwner) {
+
         var cameraProvider: ProcessCameraProvider? = null
+
         if (hasCameraPermission) {
-            val providerFuture = ProcessCameraProvider.getInstance(context)
+
+            val providerFuture =
+                ProcessCameraProvider.getInstance(context)
+
             providerFuture.addListener(
                 {
                     try {
+
                         val provider = providerFuture.get()
                         cameraProvider = provider
 
                         val preview = Preview.Builder()
                             .build()
-                            .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                            .also {
+                                it.setSurfaceProvider(
+                                    previewView.surfaceProvider
+                                )
+                            }
 
                         val imageAnalysis = ImageAnalysis.Builder()
                             .setTargetResolution(Size(640, 480))
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                            .setBackpressureStrategy(
+                                ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+                            )
+                            .setOutputImageFormat(
+                                ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888
+                            )
                             .build()
 
                         imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
+
                             try {
-                                val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
+
+                                val isFront =
+                                    lensFacing == CameraSelector.LENS_FACING_FRONT
 
                                 if (mode == CameraMode.CAPTURE_STUDENT) {
+
                                     if (!captureRequested.compareAndSet(true, false)) {
                                         return@setAnalyzer
                                     }
+
                                     if (!frameBusy.compareAndSet(false, true)) {
                                         return@setAnalyzer
                                     }
-                                    val bitmap = viewModel.convertImageProxyToBitmap(imageProxy, isFront)
+
+                                    val bitmap =
+                                        viewModel.convertImageProxyToBitmap(
+                                            imageProxy,
+                                            isFront
+                                        )
+
                                     coroutineScope.launch {
                                         try {
-                                            when (val result = viewModel.extractStudentEmbedding(bitmap)) {
+
+                                            when (
+                                                val result =
+                                                    viewModel.extractStudentEmbedding(bitmap)
+                                            ) {
+
                                                 is CaptureFaceResult.Success -> {
                                                     isCapturing = false
                                                     captureError = null
                                                     onEmbeddingCaptured(result.embedding)
                                                 }
+
                                                 is CaptureFaceResult.Error -> {
                                                     isCapturing = false
                                                     captureError = result.message
                                                 }
                                             }
+
                                         } finally {
                                             frameBusy.set(false)
                                         }
                                     }
+
                                 } else {
+
                                     val now = SystemClock.elapsedRealtime()
-                                    if (now - lastFrameTimeMs.get() < 350L) {
+
+                                    // تحليل الإطارات كل 150 مللي ثانية
+                                    if (
+                                        now - lastFrameTimeMs.get() < 150L
+                                    ) {
                                         return@setAnalyzer
                                     }
+
                                     if (!frameBusy.compareAndSet(false, true)) {
                                         return@setAnalyzer
                                     }
+
                                     lastFrameTimeMs.set(now)
-                                    val bitmap = viewModel.convertImageProxyToBitmap(imageProxy, isFront)
+
+                                    val bitmap =
+                                        viewModel.convertImageProxyToBitmap(
+                                            imageProxy,
+                                            isFront
+                                        )
+
                                     coroutineScope.launch {
                                         try {
                                             viewModel.analyzeFrameForAttendance(bitmap)
@@ -214,8 +266,10 @@ fun CameraScreen(
                                         }
                                     }
                                 }
+
                             } catch (_: Exception) {
                                 frameBusy.set(false)
+
                             } finally {
                                 imageProxy.close()
                             }
@@ -226,9 +280,17 @@ fun CameraScreen(
                             .build()
 
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis)
+
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            imageAnalysis
+                        )
+
                     } catch (e: Exception) {
-                        captureError = e.localizedMessage ?: "تعذر تشغيل الكاميرا"
+                        captureError =
+                            e.localizedMessage ?: "تعذر تشغيل الكاميرا"
                     }
                 },
                 ContextCompat.getMainExecutor(context)
@@ -266,11 +328,12 @@ fun CameraScreen(
                     if (hasCameraPermission) {
                         IconButton(
                             onClick = {
-                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                    CameraSelector.LENS_FACING_FRONT
-                                } else {
-                                    CameraSelector.LENS_FACING_BACK
-                                }
+                                lensFacing =
+                                    if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                                        CameraSelector.LENS_FACING_FRONT
+                                    } else {
+                                        CameraSelector.LENS_FACING_BACK
+                                    }
                             }
                         ) {
                             Icon(
@@ -288,25 +351,35 @@ fun CameraScreen(
             )
         }
     ) { innerPadding ->
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .background(Color.Black)
         ) {
+
             if (!hasCameraPermission) {
+
                 PermissionPrompt(
                     onRequestPermission = {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                        permissionLauncher.launch(
+                            Manifest.permission.CAMERA
+                        )
                     }
                 )
+
             } else {
+
                 AndroidView(
                     factory = { previewView },
                     modifier = Modifier.fillMaxSize()
                 )
 
-                if (mode == CameraMode.ATTENDANCE && overlayFaces.isNotEmpty()) {
+                if (
+                    mode == CameraMode.ATTENDANCE &&
+                    overlayFaces.isNotEmpty()
+                ) {
                     FaceOverlayCanvas(
                         faces = overlayFaces,
                         modifier = Modifier.fillMaxSize()
@@ -320,9 +393,13 @@ fun CameraScreen(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+
                     if (!viewModel.isModelReady) {
+
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xE6FFF3CD)),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color(0xE6FFF3CD)
+                            ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
@@ -332,9 +409,13 @@ fun CameraScreen(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
+
                     } else {
+
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xA6000000)),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color(0xA6000000)
+                            ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
@@ -345,7 +426,10 @@ fun CameraScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(
+                                        horizontal = 12.dp,
+                                        vertical = 8.dp
+                                    ),
                                 color = Color.White,
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center
@@ -362,8 +446,14 @@ fun CameraScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (mode == CameraMode.ATTENDANCE && lastBanner != null) {
+
+                    if (
+                        mode == CameraMode.ATTENDANCE &&
+                        lastBanner != null
+                    ) {
+
                         val banner = lastBanner!!
+
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = if (banner.alreadyMarked) {
@@ -375,26 +465,32 @@ fun CameraScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(28.dp)
                                 )
+
                                 Spacer(modifier = Modifier.width(10.dp))
+
                                 Column {
+
                                     Text(
                                         text = banner.studentName,
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.titleMedium
                                     )
+
                                     Text(
                                         text = if (banner.alreadyMarked) {
                                             "${stringResource(R.string.already_marked_today)} (${banner.similarityPercent}%)"
@@ -410,9 +506,13 @@ fun CameraScreen(
                     }
 
                     if (mode == CameraMode.CAPTURE_STUDENT) {
+
                         captureError?.let { errorText ->
+
                             Card(
-                                colors = CardDefaults.cardColors(containerColor = Color(0xE6B3261E)),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = Color(0xE6B3261E)
+                                ),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -437,17 +537,28 @@ fun CameraScreen(
                                 .fillMaxWidth()
                                 .height(54.dp),
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary
+                            )
                         ) {
+
                             if (isCapturing) {
+
                                 CircularProgressIndicator(
                                     color = Color.White,
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.dp
                                 )
+
                             } else {
-                                Icon(imageVector = Icons.Default.CameraAlt, contentDescription = null)
+
+                                Icon(
+                                    imageVector = Icons.Default.CameraAlt,
+                                    contentDescription = null
+                                )
+
                                 Spacer(modifier = Modifier.width(8.dp))
+
                                 Text(
                                     text = stringResource(R.string.capture_now),
                                     style = MaterialTheme.typography.titleMedium,
@@ -463,7 +574,9 @@ fun CameraScreen(
 }
 
 @Composable
-private fun PermissionPrompt(onRequestPermission: () -> Unit) {
+private fun PermissionPrompt(
+    onRequestPermission: () -> Unit
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -471,34 +584,48 @@ private fun PermissionPrompt(onRequestPermission: () -> Unit) {
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+
             Icon(
                 imageVector = Icons.Default.CameraAlt,
                 contentDescription = null,
                 modifier = Modifier.size(64.dp),
                 tint = EmeraldPrimary
             )
+
             Spacer(modifier = Modifier.height(16.dp))
+
             Text(
                 text = stringResource(R.string.camera_permission_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
+
             Spacer(modifier = Modifier.height(8.dp))
+
             Text(
                 text = stringResource(R.string.camera_permission_message),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
             Spacer(modifier = Modifier.height(20.dp))
+
             Button(
                 onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldPrimary
+                ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(text = stringResource(R.string.grant_permission))
+                Text(
+                    text = stringResource(R.string.grant_permission)
+                )
             }
         }
     }
@@ -509,28 +636,43 @@ private fun FaceOverlayCanvas(
     faces: List<RecognizedFaceOverlay>,
     modifier: Modifier = Modifier
 ) {
+
     val textPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
             textSize = 36f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create(
+                Typeface.DEFAULT,
+                Typeface.BOLD
+            )
             textAlign = Paint.Align.CENTER
         }
     }
+
     val labelBgPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG)
     }
 
     Canvas(modifier = modifier) {
+
         val viewWidth = size.width
         val viewHeight = size.height
 
         for (face in faces) {
-            if (face.imageWidth <= 0 || face.imageHeight <= 0) continue
 
-            val scale = max(viewWidth / face.imageWidth, viewHeight / face.imageHeight)
+            if (
+                face.imageWidth <= 0 ||
+                face.imageHeight <= 0
+            ) continue
+
+            val scale = max(
+                viewWidth / face.imageWidth,
+                viewHeight / face.imageHeight
+            )
+
             val scaledWidth = face.imageWidth * scale
             val scaledHeight = face.imageHeight * scale
+
             val offsetX = (viewWidth - scaledWidth) / 2f
             val offsetY = (viewHeight - scaledHeight) / 2f
 
@@ -540,27 +682,41 @@ private fun FaceOverlayCanvas(
             val bottom = face.boundingBox.bottom * scale + offsetY
 
             val boxColor = when (face.status) {
-                FaceOverlayStatus.NEWLY_MARKED -> Color(0xFF22C55E)
-                FaceOverlayStatus.ALREADY_MARKED -> Color(0xFF3B82F6)
-                FaceOverlayStatus.UNKNOWN -> Color(0xFFEF4444)
+                FaceOverlayStatus.NEWLY_MARKED ->
+                    Color(0xFF22C55E)
+
+                FaceOverlayStatus.ALREADY_MARKED ->
+                    Color(0xFF3B82F6)
+
+                FaceOverlayStatus.UNKNOWN ->
+                    Color(0xFFEF4444)
             }
 
             drawRoundRect(
                 color = boxColor,
                 topLeft = Offset(left, top),
-                size = ComposeSize(right - left, bottom - top),
+                size = ComposeSize(
+                    right - left,
+                    bottom - top
+                ),
                 cornerRadius = CornerRadius(14f, 14f),
                 style = Stroke(width = 6f)
             )
 
             labelBgPaint.color = when (face.status) {
-                FaceOverlayStatus.NEWLY_MARKED -> android.graphics.Color.argb(220, 21, 128, 61)
-                FaceOverlayStatus.ALREADY_MARKED -> android.graphics.Color.argb(220, 29, 78, 216)
-                FaceOverlayStatus.UNKNOWN -> android.graphics.Color.argb(220, 185, 28, 28)
+                FaceOverlayStatus.NEWLY_MARKED ->
+                    android.graphics.Color.argb(220, 21, 128, 61)
+
+                FaceOverlayStatus.ALREADY_MARKED ->
+                    android.graphics.Color.argb(220, 29, 78, 216)
+
+                FaceOverlayStatus.UNKNOWN ->
+                    android.graphics.Color.argb(220, 185, 28, 28)
             }
 
             val textWidth = textPaint.measureText(face.label)
             val centerX = (left + right) / 2f
+
             val labelBottom = (top - 10f).coerceAtLeast(52f)
             val labelTop = labelBottom - 48f
 
