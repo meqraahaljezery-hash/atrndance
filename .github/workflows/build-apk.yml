@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Debug and Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -37,29 +37,54 @@ jobs:
             echo "::warning::MobileFaceNet.tflite is not yet in app/src/main/assets/. The APK will build, and show a warning until you upload the model and re-run the workflow."
           fi
 
+      # ---------- Debug ----------
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace --no-daemon
 
-      - name: Verify APK output
+      - name: Verify Debug APK
         run: ls -lh app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload APK Artifact
+      # ---------- Release (بدون تشويش للتشخيص) ----------
+      - name: Build Release APK
+        run: gradle assembleRelease --stacktrace --no-daemon
+        continue-on-error: true
+
+      - name: Verify Release APK
+        run: ls -lh app/build/outputs/apk/release/ || true
+
+      # ---------- رفع Artifacts ----------
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AlJazaariAttendance-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 90
 
-      - name: Publish APK to Latest Release (direct phone download)
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AlJazaariAttendance-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 90
+          if-no-files-found: warn
+
+      # ---------- نشر في Release ----------
+      - name: Publish APKs to Latest Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="latest-apk"
+          NOTES="آخر نسخة مبنية تلقائياً من الالتزام: ${GITHUB_SHA::7}"
+          FILES="app/build/outputs/apk/debug/app-debug.apk"
+          if [ -d "app/build/outputs/apk/release" ]; then
+            FILES="$FILES $(ls app/build/outputs/apk/release/*.apk 2>/dev/null || true)"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
-            gh release edit "$TAG" --notes "آخر نسخة Debug APK مبنية تلقائياً من الالتزام: ${GITHUB_SHA::7}"
+            gh release upload "$TAG" $FILES --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
-            gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
-              --title "AlJazaari Attendance - Debug APK" \
-              --notes "نسخة Android APK مبنية تلقائياً عبر GitHub Actions (الالتزام: ${GITHUB_SHA::7}). لتحميل التطبيق على الجوال اضغط مباشرة على app-debug.apk بالأسفل."
+            gh release create "$TAG" $FILES \
+              --title "AlJazaari Attendance - APK" \
+              --notes "$NOTES"
           fi
