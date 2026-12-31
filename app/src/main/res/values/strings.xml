@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">المقرأة الإمام الجزري</string>
+
+    <!-- الشاشة الرئيسية -->
+    <string name="home_subtitle">نظام تسجيل الحضور بالتعرف على الوجه (دون إنترنت)</string>
+    <string name="start_attendance">بدء تسجيل الحضور</string>
+    <string name="add_student">إضافة طالب</string>
+    <string name="attendance_log">سجل الحضور</string>
+    <string name="registered_students">الطلاب المسجلون</string>
+    <string name="today_present_count">الحاضرون اليوم</string>
+    <string name="no_students_title">لا يوجد طلاب مسجلون بعد</string>
+    <string name="no_students_subtitle">اضغط على زر "إضافة طالب" لبدء تسجيل الطلاب وبصمة الوجه</string>
+    <string name="registration_number_prefix">رقم التسجيل:</string>
+    <string name="delete_student_title">حذف الطالب</string>
+    <string name="delete_student_confirm">هل أنت متأكد من حذف الطالب وجميع سجلات حضوره؟</string>
+    <string name="delete">حذف</string>
+    <string name="cancel">إلغاء</string>
+
+    <!-- شاشة إضافة طالب -->
+    <string name="add_student_title">إضافة طالب جديد</string>
+    <string name="student_name_label">اسم الطالب الكامل</string>
+    <string name="registration_number_label">رقم التسجيل</string>
+    <string name="capture_face_button">التقاط صورة الوجه</string>
+    <string name="retake_face_button">إعادة التقاط صورة الوجه</string>
+    <string name="save_student_button">حفظ الطالب</string>
+    <string name="face_captured_success">تم استخراج بصمة الوجه بنجاح (192 بُعداً)</string>
+    <string name="face_not_captured_hint">يرجى التقاط صورة وجه واضحة للطالب قبل الحفظ</string>
+    <string name="error_empty_name">يرجى إدخال اسم الطالب</string>
+    <string name="error_empty_reg_number">يرجى إدخال رقم التسجيل</string>
+    <string name="error_no_face_captured">يرجى التقاط صورة الوجه أولاً</string>
+    <string name="error_duplicate_reg_number">رقم التسجيل مستخدم مسبقاً لطالب آخر</string>
+    <string name="student_saved_success">تم تسجيل الطالب بنجاح</string>
+
+    <!-- شاشة الكاميرا والتعرف -->
+    <string name="camera_attendance_title">تسجيل الحضور المباشر</string>
+    <string name="camera_capture_title">التقاط صورة الوجه</string>
+    <string name="camera_permission_title">صلاحية الكاميرا مطلوبة</string>
+    <string name="camera_permission_message">يحتاج التطبيق إلى صلاحية الكاميرا لاكتشاف وجوه الطلاب وتسجيل الحضور محلياً.</string>
+    <string name="grant_permission">منح الصلاحية</string>
+    <string name="switch_camera">تبديل الكاميرا</string>
+    <string name="capture_now">التقاط الآن</string>
+    <string name="status_present">حاضر</string>
+    <string name="already_marked_today">تم تسجيله مسبقاً اليوم</string>
+    <string name="unknown_face">غير معروف</string>
+    <string name="attendance_instruction">وجّه الكاميرا نحو الطلاب لتسجيل حضورهم تلقائياً</string>
+    <string name="capture_instruction">ضع وجهاً واحداً داخل الإطار في إضاءة جيدة ثم اضغط التقاط</string>
+    <string name="back">رجوع</string>
+    <string name="no_face_detected">لم يتم اكتشاف أي وجه في الصورة، يرجى المحاولة مرة أخرى</string>
+    <string name="multiple_faces_detected">تم اكتشاف أكثر من وجه، يرجى إظهار وجه واحد فقط</string>
+    <string name="no_registered_students_camera">لا يوجد طلاب مسجلون للمقارنة، أضف طلاباً أولاً</string>
+    <string name="model_missing_warning">ملف النموذج MobileFaceNet.tflite غير موجود في مجلد assets. يرجى إضافته كما في تعليمات البناء.</string>
+
+    <!-- شاشة سجل الحضور -->
+    <string name="attendance_log_title">سجل الحضور</string>
+    <string name="export_csv">تصدير إلى CSV</string>
+    <string name="no_attendance_records">لا توجد سجلات حضور حتى الآن</string>
+    <string name="no_attendance_subtitle">ابدأ جلسة تسجيل الحضور بالكاميرا لتظهر السجلات هنا</string>
+    <string name="export_success">تم تصدير سجل الحضور إلى ملف CSV بنجاح</string>
+    <string name="export_failed">تعذر تصدير الملف</string>
+    <string name="similarity_label">نسبة التطابق:</string>
+    <string name="delete_record_title">حذف السجل</string>
+    <string name="delete_record_confirm">هل تريد حذف سجل الحضور هذا؟</string>
+</resources>
